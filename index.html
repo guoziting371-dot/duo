@@ -1,0 +1,1718 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>水下泡泡 · 纯净大屏 & 扫码遥控</title>
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    :root {
+      --bg-top: #1d5f55;
+      --bg-mid: #113832;
+      --bg-deep: #081c19;
+      --accent-teal: #5eead4;
+      --accent-green: #34d399;
+      --accent-amber: #f3b562;
+      --cream: #fbf9f5;
+      --glass-bg: rgba(8, 28, 25, 0.62);
+      --glass-border: rgba(251, 249, 245, 0.16);
+      --muted: rgba(251, 249, 245, 0.62);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-deep);
+      color: var(--cream);
+      font-family: "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    /* ================= DISPLAY MODE (PURE BIG SCREEN) ================= */
+    #displayView {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    #stage:active {
+      cursor: grabbing;
+    }
+
+    /* Subtle whisper when water is empty */
+    .empty-hint {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 10;
+      text-align: center;
+      padding: 24px;
+      transition: opacity 0.6s ease, transform 0.6s ease;
+    }
+
+    .empty-hint.gone {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+
+    .empty-title {
+      font-family: "Noto Serif CJK SC", "Songti SC", "STSong", Georgia, serif;
+      font-size: clamp(24px, 3.6vw, 44px);
+      font-weight: 500;
+      letter-spacing: 0.1em;
+      color: rgba(251, 249, 245, 0.86);
+      text-shadow: 0 4px 28px rgba(0, 0, 0, 0.36);
+      margin-bottom: 10px;
+    }
+
+    .empty-sub {
+      font-size: clamp(13px, 1.25vw, 15px);
+      color: rgba(251, 249, 245, 0.54);
+      letter-spacing: 0.06em;
+    }
+
+    /* Discrete QR Corner Card (Pure Screen — zero bottom toolbar!) */
+    .qr-corner {
+      position: fixed;
+      right: 22px;
+      bottom: 22px;
+      z-index: 25;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      padding: 12px;
+      border-radius: 18px;
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.32);
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+
+    .qr-corner.hidden {
+      opacity: 0;
+      transform: translateY(14px) scale(0.96);
+      pointer-events: none;
+    }
+
+    .qr-frame {
+      width: 112px;
+      height: 112px;
+      border-radius: 12px;
+      background: #ffffff;
+      padding: 7px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .qr-frame img,
+    .qr-frame canvas {
+      width: 100% !important;
+      height: 100% !important;
+      display: block;
+    }
+
+    .qr-fallback {
+      font-size: 11px;
+      color: #16302b;
+      text-align: center;
+      line-height: 1.4;
+      font-weight: 600;
+      padding: 4px;
+    }
+
+    .qr-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: rgba(251, 249, 245, 0.88);
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent-amber);
+      box-shadow: 0 0 8px var(--accent-amber);
+      flex-shrink: 0;
+    }
+
+    .status-dot.connected {
+      background: var(--accent-green);
+      box-shadow: 0 0 10px var(--accent-green);
+    }
+
+    .qr-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+    }
+
+    .tiny-btn {
+      flex: 1;
+      border: 1px solid rgba(251, 249, 245, 0.16);
+      background: rgba(251, 249, 245, 0.08);
+      color: rgba(251, 249, 245, 0.88);
+      border-radius: 9px;
+      padding: 5px 8px;
+      font-size: 11.5px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.2s ease, border-color 0.2s ease;
+    }
+
+    .tiny-btn:hover {
+      background: rgba(243, 181, 98, 0.24);
+      border-color: rgba(243, 181, 98, 0.5);
+    }
+
+    /* Tiny unobtrusive corner toggle when QR card is hidden */
+    .qr-restore {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 26;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(251, 249, 245, 0.14);
+      background: rgba(8, 28, 25, 0.42);
+      color: rgba(251, 249, 245, 0.58);
+      font-size: 11.5px;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease, color 0.2s ease;
+    }
+
+    .qr-restore.show {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .qr-restore:hover {
+      color: var(--cream);
+    }
+
+    /* Lyrics Image Reveal Overlay (blank slot ready for user's image!) */
+    .lyric-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 36px;
+      z-index: 20;
+      opacity: 0;
+      pointer-events: none;
+      background: radial-gradient(circle at center, rgba(8, 28, 25, 0.72) 0%, rgba(8, 28, 25, 0.42) 60%, rgba(8, 28, 25, 0.55) 100%);
+      transition: opacity 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .lyric-overlay.show {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .lyric-slot {
+      max-width: min(86vw, 900px);
+      max-height: 78vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      transform: translateY(16px) scale(0.96);
+      transition: transform 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .lyric-overlay.show .lyric-slot {
+      transform: translateY(0) scale(1);
+    }
+
+    #lyricImg {
+      display: none;
+      max-width: 100%;
+      max-height: 76vh;
+      border-radius: 20px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.52);
+      object-fit: contain;
+    }
+
+    #lyricImg.loaded {
+      display: block;
+    }
+
+    .lyric-placeholder {
+      width: min(74vw, 560px);
+      aspect-ratio: 16 / 9;
+      border-radius: 22px;
+      border: 1.5px dashed rgba(243, 181, 98, 0.52);
+      background: rgba(8, 28, 25, 0.52);
+      backdrop-filter: blur(12px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 24px;
+      text-align: center;
+      color: rgba(251, 249, 245, 0.85);
+    }
+
+    .lyric-placeholder.hidden {
+      display: none;
+    }
+
+    .lyric-placeholder-title {
+      font-family: "Noto Serif CJK SC", "Songti SC", Georgia, serif;
+      font-size: clamp(18px, 2.4vw, 26px);
+      color: #ffe3b3;
+      letter-spacing: 0.06em;
+    }
+
+    .lyric-placeholder-sub {
+      font-size: 13px;
+      color: rgba(251, 249, 245, 0.58);
+      line-height: 1.5;
+    }
+
+    /* ================= FLOATING SIMULATED PHONE DRAWER (for quick preview on PC) ================= */
+    .sim-drawer {
+      position: fixed;
+      left: 22px;
+      bottom: 22px;
+      width: 300px;
+      max-width: calc(100vw - 44px);
+      border-radius: 26px;
+      background: rgba(9, 28, 25, 0.92);
+      border: 1px solid rgba(251, 249, 245, 0.22);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+      padding: 14px;
+      z-index: 40;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .sim-drawer.open {
+      display: flex;
+    }
+
+    .sim-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      color: rgba(251, 249, 245, 0.86);
+      padding: 2px 4px;
+    }
+
+    .sim-close {
+      border: none;
+      background: rgba(251, 249, 245, 0.12);
+      color: var(--cream);
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      cursor: pointer;
+      font-size: 13px;
+    }
+
+    /* ================= SHARED REMOTE CONTROLS ================= */
+    .remote-shell {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .cat-group {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .cat-btn {
+      border: 1px solid rgba(251, 249, 245, 0.16);
+      background: rgba(251, 249, 245, 0.06);
+      color: rgba(251, 249, 245, 0.82);
+      border-radius: 11px;
+      padding: 8px 4px;
+      font-size: 11.5px;
+      line-height: 1.25;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .cat-btn.active-warm {
+      background: linear-gradient(135deg, rgba(225, 82, 118, 0.42), rgba(168, 85, 247, 0.42));
+      border-color: rgba(244, 154, 194, 0.85);
+      color: #fff;
+      font-weight: 600;
+      box-shadow: 0 0 12px rgba(200, 92, 190, 0.35);
+    }
+
+    .cat-btn.active-blue {
+      background: linear-gradient(135deg, rgba(37, 134, 224, 0.44), rgba(56, 189, 248, 0.38));
+      border-color: rgba(147, 215, 255, 0.88);
+      color: #fff;
+      font-weight: 600;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+    }
+
+    .quick-spawn-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .quick-spawn-label {
+      font-size: 11px;
+      color: rgba(251, 249, 245, 0.56);
+      letter-spacing: 0.04em;
+    }
+
+    .quick-spawn-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .spawn-btn {
+      border: 1px solid rgba(251, 249, 245, 0.16);
+      border-radius: 11px;
+      padding: 9px 4px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #fff;
+      cursor: pointer;
+      transition: transform 0.1s ease, filter 0.15s ease;
+    }
+
+    .spawn-btn:active {
+      transform: scale(0.95);
+    }
+
+    .spawn-warm {
+      background: linear-gradient(135deg, rgba(225, 82, 118, 0.56), rgba(168, 85, 247, 0.56));
+      border-color: rgba(244, 154, 194, 0.55);
+    }
+
+    .spawn-blue {
+      background: linear-gradient(135deg, rgba(37, 134, 224, 0.56), rgba(56, 189, 248, 0.48));
+      border-color: rgba(147, 215, 255, 0.55);
+    }
+
+    .remote-input {
+      width: 100%;
+      border: 1px solid rgba(251, 249, 245, 0.18);
+      background: rgba(251, 249, 245, 0.08);
+      color: var(--cream);
+      border-radius: 14px;
+      padding: 12px 14px;
+      font-size: 15px;
+      outline: none;
+      transition: border-color 0.2s ease, background 0.2s ease;
+    }
+
+    .remote-input:focus {
+      border-color: rgba(243, 181, 98, 0.78);
+      background: rgba(251, 249, 245, 0.12);
+    }
+
+    .remote-input::placeholder {
+      color: rgba(251, 249, 245, 0.44);
+    }
+
+    .btn {
+      border: none;
+      outline: none;
+      cursor: pointer;
+      border-radius: 13px;
+      padding: 11px 14px;
+      font-size: 14px;
+      font-weight: 500;
+      transition: transform 0.12s ease, filter 0.2s ease, background 0.2s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.97);
+    }
+
+    .btn-primary {
+      width: 100%;
+      background: linear-gradient(135deg, #2a9178, #1e6f5c);
+      color: var(--cream);
+      font-weight: 600;
+      box-shadow: 0 6px 18px rgba(30, 111, 92, 0.4);
+    }
+
+    .btn-amber {
+      width: 100%;
+      background: linear-gradient(135deg, #f3b562, #d98236);
+      color: #162420;
+      font-weight: 600;
+      box-shadow: 0 6px 18px rgba(243, 181, 98, 0.28);
+    }
+
+    .btn-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+
+    .btn-ghost {
+      background: rgba(251, 249, 245, 0.08);
+      border: 1px solid rgba(251, 249, 245, 0.14);
+      color: rgba(251, 249, 245, 0.9);
+    }
+
+    .btn-ghost:hover {
+      background: rgba(251, 249, 245, 0.16);
+    }
+
+    .upload-label {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 9px 12px;
+      border-radius: 12px;
+      border: 1px dashed rgba(251, 249, 245, 0.28);
+      color: rgba(251, 249, 245, 0.8);
+      font-size: 12.5px;
+      cursor: pointer;
+      transition: background 0.2s ease, border-color 0.2s ease;
+    }
+
+    .upload-label:hover {
+      background: rgba(251, 249, 245, 0.08);
+      border-color: rgba(243, 181, 98, 0.55);
+    }
+
+    /* ================= FULL-PAGE PHONE REMOTE VIEW (?mode=remote) ================= */
+    #remoteView {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: linear-gradient(180deg, #16443d 0%, #0b2420 100%);
+      padding: 24px 20px;
+      overflow-y: auto;
+      z-index: 50;
+    }
+
+    #remoteView.active {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+    }
+
+    .remote-card {
+      width: min(440px, 100%);
+      margin-top: 12px;
+      padding: 20px;
+      border-radius: 24px;
+      background: rgba(8, 28, 25, 0.65);
+      border: 1px solid rgba(251, 249, 245, 0.16);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.42);
+    }
+
+    .remote-title {
+      font-family: "Noto Serif CJK SC", "Songti SC", Georgia, serif;
+      font-size: 20px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+
+    .remote-sub {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-bottom: 18px;
+    }
+
+    .toast {
+      position: fixed;
+      top: 22px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
+      padding: 7px 16px;
+      border-radius: 999px;
+      background: rgba(8, 28, 25, 0.9);
+      border: 1px solid rgba(243, 181, 98, 0.5);
+      color: var(--cream);
+      font-size: 13px;
+      z-index: 60;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <!-- ================= DISPLAY MODE (PURE BIG SCREEN) ================= -->
+  <div id="displayView">
+    <canvas id="stage"></canvas>
+
+
+
+    <div class="lyric-overlay" id="lyricOverlay">
+      <div class="lyric-slot">
+        <img id="lyricImg" alt="歌词图片" />
+        <div class="lyric-placeholder" id="lyricPlaceholder">
+          <div class="lyric-placeholder-title">歌词图片展示位</div>
+          <div class="lyric-placeholder-sub">暂空着，等你发来图片我直接放进去；<br />也可以在手机遥控端点击「选择歌词图片」临时换图。</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bare Minimal Corner QR Code (zero text, click to toggle preview panel on PC, press Q/H to hide) -->
+    <div class="qr-corner" id="qrCorner" title="点击打开手机遥控预览面板（按 Q/H 隐藏）" style="padding:8px;border-radius:14px;cursor:pointer;">
+      <div class="qr-frame" id="qrBox" style="width:104px;height:104px;border-radius:10px;padding:6px;">
+        <div class="qr-fallback" id="qrFallback"></div>
+      </div>
+    </div>
+
+    <button class="qr-restore" id="restoreQrBtn">显示扫码</button>
+
+    <!-- Local floating phone simulator (convenient for testing right in the same window) -->
+    <div class="sim-drawer" id="simDrawer">
+      <div class="sim-header">
+        <span>📱 手机遥控面板（预览）</span>
+        <button class="sim-close" id="closeSimBtn">×</button>
+      </div>
+      <div class="remote-shell" id="simControls"></div>
+    </div>
+  </div>
+
+  <!-- ================= FULL-PAGE PHONE REMOTE VIEW (?mode=remote) ================= -->
+  <div id="remoteView">
+    <div class="remote-card">
+      <div class="remote-title">赣州中学 · 泡泡遥控器</div>
+      <div class="remote-sub">
+        <span style="display:inline-flex;align-items:center;gap:6px;">
+          <span class="status-dot" id="remoteStatusDot"></span>
+          <span id="remoteStatusText">正在连接大屏…</span>
+        </span>
+        <span id="remoteCountText" style="color:var(--accent-amber);font-weight:600;">0 个泡泡</span>
+      </div>
+      <div class="remote-shell" id="phoneControls"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const isRemoteMode = params.get("mode") === "remote";
+      const roomCode = (params.get("room") || ("GZ" + Math.random().toString(36).slice(2, 6).toUpperCase())).toUpperCase();
+      const PEER_PREFIX = "gz-bubble-room-v1-";
+
+      const toastEl = document.getElementById("toast");
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add("show");
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => toastEl.classList.remove("show"), 2000);
+      }
+
+      // Build reusable remote control UI (used in both phone page & floating preview drawer)
+      function buildRemoteUI(container, sendCmd, getLocalState) {
+        container.innerHTML = "";
+
+        // 3 Question-mapped bubble color presets
+        let currentColorGroup = "warm"; // "warm" = red/purple, "blue" = blue
+        const catGroup = document.createElement("div");
+        catGroup.className = "cat-group";
+
+        const catDefs = [
+          { id: "life", label: "人生选择\n红/紫泡", group: "warm", placeholder: "输入词（红/紫泡泡），如：升学、工作…" },
+          { id: "school", label: "选赣中\n蓝泡", group: "blue", placeholder: "输入词（蓝泡泡），如：离家近、氛围好…" },
+          { id: "major", label: "选专业\n蓝泡", group: "blue", placeholder: "输入词（蓝泡泡），如：兴趣、薪资…" },
+        ];
+        const catBtns = [];
+        catDefs.forEach((def, idx) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "cat-btn" + (idx === 0 ? " active-warm" : "");
+          btn.innerText = def.label;
+          btn.addEventListener("click", () => {
+            currentColorGroup = def.group;
+            catBtns.forEach((x) => { x.classList.remove("active-warm", "active-blue"); });
+            btn.classList.add(def.group === "warm" ? "active-warm" : "active-blue");
+            input.placeholder = def.placeholder;
+            input.focus();
+          });
+          catBtns.push(btn);
+          catGroup.appendChild(btn);
+        });
+
+        const input = document.createElement("input");
+        input.type = "text";
+        input.className = "remote-input";
+        input.maxLength = 16;
+        input.autocomplete = "off";
+        input.placeholder = "输入词（红/紫泡泡），如：升学、工作…";
+
+        const sendBtn = document.createElement("button");
+        sendBtn.className = "btn btn-primary";
+        sendBtn.textContent = "生成 / 分裂泡泡";
+
+        const grid = document.createElement("div");
+        grid.className = "btn-grid";
+
+        const undoBtn = document.createElement("button");
+        undoBtn.className = "btn btn-ghost";
+        undoBtn.textContent = "↩ 撤回";
+
+        const demoBtn = document.createElement("button");
+        demoBtn.className = "btn btn-ghost";
+        demoBtn.textContent = "✨ 演示分裂";
+
+        const clearBtn = document.createElement("button");
+        clearBtn.className = "btn btn-ghost";
+        clearBtn.textContent = "🧹 清空水面";
+
+        const soundBtn = document.createElement("button");
+        soundBtn.className = "btn btn-ghost";
+        soundBtn.textContent = "🔊 音效：开";
+
+        grid.append(undoBtn, demoBtn, clearBtn, soundBtn);
+
+        const revealBtn = document.createElement("button");
+        revealBtn.className = "btn btn-amber";
+        revealBtn.textContent = "💥 爆破并揭晓歌词图";
+
+        const uploadLabel = document.createElement("label");
+        uploadLabel.className = "upload-label";
+        uploadLabel.textContent = "🖼 选择 / 更换歌词图片";
+        const fileInput = document.createElement("input");
+        fileInput.type = "file";
+        fileInput.accept = "image/*";
+        fileInput.style.display = "none";
+        uploadLabel.appendChild(fileInput);
+
+                const quickWrap = document.createElement("div");
+        quickWrap.className = "quick-spawn-wrap";
+        const quickLabel = document.createElement("div");
+        quickLabel.className = "quick-spawn-label";
+        quickLabel.textContent = "防冷场 · 点一下就弹出一个预设泡泡：";
+
+        const quickGrid = document.createElement("div");
+        quickGrid.className = "quick-spawn-grid";
+
+        const spLife = document.createElement("button");
+        spLife.type = "button";
+        spLife.className = "spawn-btn spawn-warm";
+        spLife.textContent = "＋ 人生选择";
+        spLife.addEventListener("click", () => sendCmd({ type: "SPAWN_PRESET", preset: "life" }));
+
+        const spSchool = document.createElement("button");
+        spSchool.type = "button";
+        spSchool.className = "spawn-btn spawn-blue";
+        spSchool.textContent = "＋ 选赣中";
+        spSchool.addEventListener("click", () => sendCmd({ type: "SPAWN_PRESET", preset: "school" }));
+
+        const spMajor = document.createElement("button");
+        spMajor.type = "button";
+        spMajor.className = "spawn-btn spawn-blue";
+        spMajor.textContent = "＋ 选专业";
+        spMajor.addEventListener("click", () => sendCmd({ type: "SPAWN_PRESET", preset: "major" }));
+
+        quickGrid.append(spLife, spSchool, spMajor);
+        quickWrap.append(quickLabel, quickGrid);
+
+        container.append(catGroup, input, sendBtn, quickWrap, grid, revealBtn, uploadLabel);
+
+        function doSend() {
+          const val = input.value.trim();
+          if (!val) {
+            input.focus();
+            return;
+          }
+          sendCmd({ type: "ADD_WORD", text: val, colorGroup: currentColorGroup });
+          input.value = "";
+          input.focus();
+        }
+
+        sendBtn.addEventListener("click", doSend);
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            doSend();
+          }
+        });
+        undoBtn.addEventListener("click", () => sendCmd({ type: "UNDO" }));
+        demoBtn.addEventListener("click", () => sendCmd({ type: "DEMO" }));
+        clearBtn.addEventListener("click", () => sendCmd({ type: "CLEAR" }));
+        soundBtn.addEventListener("click", () => sendCmd({ type: "TOGGLE_SOUND" }));
+        revealBtn.addEventListener("click", () => sendCmd({ type: "TOGGLE_REVEAL" }));
+
+        fileInput.addEventListener("change", (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result !== "string") return;
+            const img = new Image();
+            img.onload = () => {
+              const maxSide = 1280;
+              let iw = img.width, ih = img.height;
+              if (iw > maxSide || ih > maxSide) {
+                const scale = maxSide / Math.max(iw, ih);
+                iw = Math.round(iw * scale);
+                ih = Math.round(ih * scale);
+              }
+              const off = document.createElement("canvas");
+              off.width = iw; off.height = ih;
+              off.getContext("2d").drawImage(img, 0, 0, iw, ih);
+              const compressed = off.toDataURL("image/jpeg", 0.86);
+              sendCmd({ type: "SET_LYRIC_IMG", dataUrl: compressed });
+              showToast("歌词图片已传到大屏");
+            };
+            img.onerror = () => {
+              sendCmd({ type: "SET_LYRIC_IMG", dataUrl: reader.result });
+              showToast("歌词图片已更新");
+            };
+            img.src = reader.result;
+          };
+          reader.readAsDataURL(file);
+        });
+
+        return {
+          syncState(state) {
+            if (!state) return;
+            soundBtn.textContent = state.soundEnabled ? "🔊 音效：开" : "🔇 音效：关";
+            revealBtn.textContent = state.revealMode ? "返回纯净水面" : "💥 爆破并揭晓歌词图";
+            const local = getLocalState ? getLocalState() : null;
+            if (local && local.countEl) {
+              local.countEl.textContent = `${state.count} 个泡泡`;
+            }
+          }
+        };
+      }
+
+      // BroadcastChannel for zero-latency same-device tabs
+      const bc = ("BroadcastChannel" in window) ? new BroadcastChannel(PEER_PREFIX + roomCode) : null;
+
+      /* ====================================================================
+         BRANCH A: PHONE REMOTE CONTROLLER (?mode=remote&room=XXXX)
+      ==================================================================== */
+      if (isRemoteMode) {
+        document.getElementById("displayView").style.display = "none";
+        document.getElementById("remoteView").classList.add("active");
+
+        const statusDot = document.getElementById("remoteStatusDot");
+        const statusText = document.getElementById("remoteStatusText");
+        const countText = document.getElementById("remoteCountText");
+        let conn = null;
+
+        function setConnected(ok, label) {
+          statusDot.classList.toggle("connected", ok);
+          statusText.textContent = label;
+        }
+
+        const ui = buildRemoteUI(
+          document.getElementById("phoneControls"),
+          (cmd) => {
+            if (conn && conn.open) {
+              try { conn.send(cmd); } catch (_) {}
+            }
+            if (bc) {
+              try { bc.postMessage(cmd); } catch (_) {}
+            }
+            if (cmd.type === "ADD_WORD") showToast("已发送：" + cmd.text);
+          },
+          () => ({ countEl: countText })
+        );
+
+        if (bc) {
+          bc.onmessage = (e) => {
+            if (e.data && e.data.type === "STATE") {
+              setConnected(true, "已连接大屏");
+              ui.syncState(e.data);
+            }
+          };
+          bc.postMessage({ type: "REQUEST_STATE" });
+        }
+
+        // Cross-device real phone connection via PeerJS (active when hosted online over HTTPS)
+        if (typeof Peer !== "undefined") {
+          try {
+            const peer = new Peer();
+            peer.on("open", () => {
+              conn = peer.connect(PEER_PREFIX + roomCode, { reliable: true });
+              conn.on("open", () => {
+                setConnected(true, "已连上大屏");
+                conn.send({ type: "REQUEST_STATE" });
+              });
+              conn.on("data", (data) => {
+                if (data && data.type === "STATE") ui.syncState(data);
+              });
+              conn.on("close", () => setConnected(false, "连接已断开"));
+              conn.on("error", () => setConnected(false, "等待重连…"));
+            });
+            peer.on("error", () => {
+              setConnected(false, "同网/预览模式");
+            });
+          } catch (_) {
+            setConnected(false, "同网/预览模式");
+          }
+        }
+        return;
+      }
+
+      /* ====================================================================
+         BRANCH B: PURE BIG-SCREEN DISPLAY MODE
+      ==================================================================== */
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d");
+      
+      const lyricOverlay = document.getElementById("lyricOverlay");
+      const lyricImg = document.getElementById("lyricImg");
+      const lyricPlaceholder = document.getElementById("lyricPlaceholder");
+      const qrCorner = document.getElementById("qrCorner");
+      const qrBox = document.getElementById("qrBox");
+      const qrFallback = document.getElementById("qrFallback");
+      
+      
+      
+      
+      const restoreQrBtn = document.getElementById("restoreQrBtn");
+      const simDrawer = document.getElementById("simDrawer");
+      const closeSimBtn = document.getElementById("closeSimBtn");
+
+      let W = window.innerWidth;
+      let H = window.innerHeight;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      function resize() {
+        W = window.innerWidth;
+        H = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        canvas.style.width = W + "px";
+        canvas.style.height = H + "px";
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        updateTargetRadii();
+      }
+
+      // Warm = red/purple for "人生有哪些选择？"
+      const WARM_PALETTES = [
+        { glow: "rgba(239, 98, 128, 0.34)", rim: "rgba(255, 186, 202, 0.86)", tint: "rgba(196, 56, 92, 0.36)" },
+        { glow: "rgba(176, 108, 245, 0.34)", rim: "rgba(225, 196, 255, 0.86)", tint: "rgba(126, 58, 196, 0.36)" },
+        { glow: "rgba(244, 114, 182, 0.32)", rim: "rgba(255, 204, 232, 0.84)", tint: "rgba(186, 62, 132, 0.34)" },
+      ];
+      // Blue = serene luminous blues for "为什么选赣州中学？" & "选专业要考虑什么？"
+      const BLUE_PALETTES = [
+        { glow: "rgba(56, 189, 248, 0.34)", rim: "rgba(186, 234, 255, 0.88)", tint: "rgba(28, 118, 196, 0.36)" },
+        { glow: "rgba(96, 165, 250, 0.34)", rim: "rgba(199, 224, 255, 0.86)", tint: "rgba(37, 99, 206, 0.36)" },
+        { glow: "rgba(34, 211, 238, 0.30)", rim: "rgba(180, 246, 255, 0.84)", tint: "rgba(14, 116, 164, 0.34)" },
+      ];
+
+      let bubbles = [];
+      let ripples = [];
+      let bursts = []; // droplets & sparkles when all bubbles POP!
+      let motes = [];
+      let screenShake = 0;
+
+      const PRESET_BANKS = {
+        life: [
+          "升学还是工作", "去哪个城市", "听爸妈的", "跟着兴趣走", "稳一点",
+          "拼一把", "住校还是走读", "考公还是进厂", "早点独立", "再等等看",
+          "读什么大学", "出国看看", "留在家乡", "坚持还是转弯"
+        ],
+        school: [
+          "离家近", "分数刚好", "学习氛围好", "校园漂亮", "老师负责",
+          "爸妈推荐", "朋友一起报", "一直向往", "食堂不错", "管得严安心",
+          "社团丰富", "缘分到了"
+        ],
+        major: [
+          "真喜欢", "好找工作", "工资高", "不枯燥", "家里有资源",
+          "能考编", "学科擅长", "城市机会多", "想帮到别人", "不想太累",
+          "未来有前景", "先试试看"
+        ]
+      };
+      const presetIdx = { life: 0, school: 0, major: 0 };
+      let historyStack = [];
+      let nextId = 1;
+      let colorCursor = 0;
+      let revealMode = false;
+      let qrHidden = false;
+      let soundEnabled = true;
+      let phoneConnected = false;
+      let audioCtx = null;
+      let dragState = null;
+      let time = 0;
+      let demoIdx = 0;
+      let demoTimer = null;
+      const peerConns = [];
+
+      const DEMO_WORDS = [
+        "离家近", "分数刚好", "父母建议", "喜欢氛围", "朋友一起来",
+        "想试试看", "未来发展", "环境好看", "师资很强", "偶然决定",
+        "不想后悔", "离梦想近"
+      ];
+
+      function initMotes() {
+        motes = [];
+        const count = Math.min(62, Math.max(28, Math.floor((W * H) / 22000)));
+        for (let i = 0; i < count; i++) {
+          motes.push({
+            x: Math.random() * W,
+            y: Math.random() * H,
+            r: 0.8 + Math.random() * 2.2,
+            vy: -0.14 - Math.random() * 0.32,
+            drift: Math.random() * Math.PI * 2,
+            alpha: 0.14 + Math.random() * 0.34,
+          });
+        }
+      }
+
+      function ensureAudio() {
+        if (!soundEnabled) return null;
+        if (!audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          audioCtx = new AC();
+        }
+        if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+        return audioCtx;
+      }
+
+      function playBubbleSound(isFirst) {
+        const ac = ensureAudio();
+        if (!ac) return;
+        const now = ac.currentTime;
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.type = "sine";
+        const base = isFirst ? 210 : 320 + Math.random() * 140;
+        osc.frequency.setValueAtTime(base, now);
+        osc.frequency.exponentialRampToValueAtTime(base * 2.15, now + 0.14);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.14, now + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+        osc.connect(gain);
+        gain.connect(ac.destination);
+        osc.start(now);
+        osc.stop(now + 0.24);
+      }
+
+      function playPopSound(delaySec, pitchBoost) {
+        const ac = ensureAudio();
+        if (!ac) return;
+        const t = ac.currentTime + delaySec;
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.type = "sine";
+        const f0 = (420 + Math.random() * 240) * (pitchBoost || 1);
+        osc.frequency.setValueAtTime(f0, t);
+        osc.frequency.exponentialRampToValueAtTime(f0 * 2.4, t + 0.055);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime(0.11, t + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+        osc.connect(gain);
+        gain.connect(ac.destination);
+        osc.start(t);
+        osc.stop(t + 0.1);
+      }
+
+      function playRevealChime() {
+        const ac = ensureAudio();
+        if (!ac) return;
+        const now = ac.currentTime;
+        [261.63, 329.63, 392.0, 523.25].forEach((freq, i) => {
+          const osc = ac.createOscillator();
+          const gain = ac.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, now + i * 0.11);
+          gain.gain.setValueAtTime(0.0001, now + i * 0.11);
+          gain.gain.linearRampToValueAtTime(0.06, now + i * 0.11 + 0.04);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.11 + 1.4);
+          osc.connect(gain);
+          gain.connect(ac.destination);
+          osc.start(now + i * 0.11);
+          osc.stop(now + i * 0.11 + 1.45);
+        });
+      }
+
+      function computeBaseRadius(count) {
+        const usableH = Math.max(260, H - 110);
+        const usableW = Math.max(320, W - 90);
+        const minDim = Math.min(usableW, usableH);
+        if (count <= 1) return Math.min(minDim * 0.31, 180);
+        if (count === 2) return Math.min(minDim * 0.24, 142);
+        const area = usableW * usableH * 0.46;
+        const r = Math.sqrt(area / (count * Math.PI));
+        return Math.max(40, Math.min(134, r));
+      }
+
+      function updateTargetRadii() {
+        const base = computeBaseRadius(bubbles.length);
+        bubbles.forEach((b, i) => {
+          const factor = 0.94 + ((i * 37) % 13) * 0.012;
+          b.targetR = Math.max(38, base * factor);
+        });
+      }
+
+      function addRipple(x, y, maxR, color) {
+        ripples.push({ x, y, r: 8, maxR, alpha: 0.65, color });
+      }
+
+      function getStateSnapshot() {
+        return {
+          type: "STATE",
+          count: bubbles.length,
+          revealMode,
+          soundEnabled,
+        };
+      }
+
+      let simUI = null;
+      function broadcastState() {
+        const snap = getStateSnapshot();
+
+        if (simUI) simUI.syncState(snap);
+        if (bc) {
+          try { bc.postMessage(snap); } catch (_) {}
+        }
+        peerConns.forEach((c) => {
+          if (c && c.open) {
+            try { c.send(snap); } catch (_) {}
+          }
+        });
+      }
+
+      function addWord(rawText, colorGroup) {
+        const text = (rawText || "").trim();
+        if (!text) return;
+        if (revealMode) setRevealMode(false);
+
+        const pool = (colorGroup === "blue") ? BLUE_PALETTES : WARM_PALETTES;
+        const palette = pool[colorCursor % pool.length];
+        colorCursor++;
+        const cx = W * 0.5;
+        const cy = H * 0.5;
+
+        if (bubbles.length === 0) {
+          const b = {
+            id: nextId++,
+            text,
+            x: cx,
+            y: cy + 36,
+            vx: 0,
+            vy: -1.4,
+            r: 18,
+            targetR: computeBaseRadius(1),
+            palette,
+            phase: Math.random() * Math.PI * 2,
+            wobbleAmp: 0.032,
+            splitAnim: 1.0,
+            splitParentId: null,
+          };
+          bubbles.push(b);
+          historyStack.push({ id: b.id });
+          addRipple(cx, cy, b.targetR * 1.65, palette.rim);
+          playBubbleSound(true);
+        } else {
+          let parent = bubbles[bubbles.length - 1];
+          if (bubbles.length > 2) {
+            let bestScore = -Infinity;
+            for (let i = 0; i < bubbles.length; i++) {
+              const cand = bubbles[i];
+              const recency = i === bubbles.length - 1 ? 18 : 0;
+              const score = cand.r + recency + Math.random() * 8;
+              if (score > bestScore) {
+                bestScore = score;
+                parent = cand;
+              }
+            }
+          }
+          const angle = bubbles.length === 1 ? (Math.random() > 0.5 ? 0 : Math.PI) : Math.random() * Math.PI * 2;
+          const nx = Math.cos(angle);
+          const ny = Math.sin(angle);
+          const push = Math.max(4.5, parent.r * 0.09);
+
+          parent.x -= nx * Math.min(24, parent.r * 0.25);
+          parent.y -= ny * Math.min(18, parent.r * 0.20);
+          parent.vx -= nx * push * 0.6;
+          parent.vy -= ny * push * 0.5;
+          parent.splitAnim = 0.85;
+
+          const child = {
+            id: nextId++,
+            text,
+            x: parent.x + nx * Math.min(34, parent.r * 0.55),
+            y: parent.y + ny * Math.min(26, parent.r * 0.45),
+            vx: nx * push,
+            vy: ny * push - 0.5,
+            r: parent.r * 0.62,
+            targetR: computeBaseRadius(bubbles.length + 1),
+            palette,
+            phase: Math.random() * Math.PI * 2,
+            wobbleAmp: 0.04,
+            splitAnim: 1.0,
+            splitParentId: parent.id,
+          };
+          bubbles.push(child);
+          historyStack.push({ id: child.id });
+          addRipple((parent.x + child.x) * 0.5, (parent.y + child.y) * 0.5, Math.max(parent.r, 60) * 1.4, palette.rim);
+          playBubbleSound(false);
+        }
+
+        updateTargetRadii();
+        broadcastState();
+      }
+
+      function undoLast() {
+        if (historyStack.length === 0) return;
+        const last = historyStack.pop();
+        bubbles = bubbles.filter((b) => b.id !== last.id);
+        updateTargetRadii();
+        broadcastState();
+      }
+
+      function clearAll() {
+        if (demoTimer) { clearInterval(demoTimer); demoTimer = null; }
+        demoIdx = 0;
+        bubbles = [];
+        historyStack = [];
+        ripples = [];
+        bursts = [];
+        setRevealMode(false);
+        broadcastState();
+      }
+
+      function runDemo() {
+        if (demoTimer) { clearInterval(demoTimer); demoTimer = null; return; }
+        const step = () => {
+          if (demoIdx >= DEMO_WORDS.length) {
+            clearInterval(demoTimer);
+            demoTimer = null;
+            demoIdx = 0;
+            return;
+          }
+          addWord(DEMO_WORDS[demoIdx], demoIdx < 4 ? "warm" : "blue");
+          demoIdx++;
+        };
+        step();
+        demoTimer = setInterval(step, 740);
+      }
+
+      function spawnPreset(preset) {
+        const bank = PRESET_BANKS[preset] || PRESET_BANKS.life;
+        const idx = presetIdx[preset] || 0;
+        const word = bank[idx % bank.length];
+        presetIdx[preset] = idx + 1;
+        const group = preset === "life" ? "warm" : "blue";
+        addWord(word, group);
+      }
+
+      function explodeAllBubbles() {
+        if (bubbles.length === 0) return;
+        screenShake = 11;
+        const maxPop = Math.min(bubbles.length, 14);
+        bubbles.forEach((b, i) => {
+          // Shockwave ring for each popping bubble
+          ripples.push({
+            x: b.x, y: b.y,
+            r: b.r * 0.8,
+            maxR: b.r * 2.35,
+            alpha: 0.9,
+            color: b.palette.rim
+          });
+          // Radiant water droplets & sparks shooting outward
+          const count = Math.min(26, Math.max(12, Math.round(b.r * 0.28)));
+          for (let k = 0; k < count; k++) {
+            const ang = (Math.PI * 2 * k) / count + (Math.random() - 0.5) * 0.35;
+            const spd = 2.6 + Math.random() * 8.2;
+            bursts.push({
+              x: b.x + Math.cos(ang) * b.r * 0.55,
+              y: b.y + Math.sin(ang) * b.r * 0.55,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd - (1.2 + Math.random() * 1.8),
+              r: 2 + Math.random() * 5.2,
+              alpha: 0.95,
+              decay: 0.014 + Math.random() * 0.018,
+              color: k % 3 === 0 ? "#ffe7ba" : b.palette.rim
+            });
+          }
+          if (i < maxPop) {
+            playPopSound(i * 0.032, 0.9 + (i / maxPop) * 0.45);
+          }
+        });
+        bubbles = [];
+        historyStack = [];
+      }
+
+      function setRevealMode(show) {
+        revealMode = show;
+        if (revealMode) {
+          if (demoTimer) { clearInterval(demoTimer); demoTimer = null; }
+          if (bubbles.length > 0) {
+            explodeAllBubbles();
+            setTimeout(() => {
+              lyricOverlay.classList.add("show");
+              playRevealChime();
+            }, 260);
+          } else {
+            lyricOverlay.classList.add("show");
+            playRevealChime();
+          }
+        } else {
+          lyricOverlay.classList.remove("show");
+        }
+        broadcastState();
+      }
+
+      function setLyricImage(dataUrl) {
+        if (!dataUrl) return;
+        lyricImg.src = dataUrl;
+        lyricImg.classList.add("loaded");
+        lyricPlaceholder.classList.add("hidden");
+      }
+
+      function handleCommand(cmd) {
+        if (!cmd || !cmd.type) return;
+        if (cmd.type === "ADD_WORD") addWord(cmd.text, cmd.colorGroup || "warm");
+        else if (cmd.type === "SPAWN_PRESET") spawnPreset(cmd.preset);
+        else if (cmd.type === "UNDO") undoLast();
+        else if (cmd.type === "DEMO") runDemo();
+        else if (cmd.type === "CLEAR") clearAll();
+        else if (cmd.type === "TOGGLE_REVEAL") setRevealMode(!revealMode);
+        else if (cmd.type === "TOGGLE_SOUND") { soundEnabled = !soundEnabled; broadcastState(); }
+        else if (cmd.type === "SET_LYRIC_IMG") setLyricImage(cmd.dataUrl);
+        else if (cmd.type === "REQUEST_STATE") broadcastState();
+      }
+
+      // Wire up local floating phone simulator
+      simUI = buildRemoteUI(document.getElementById("simControls"), handleCommand, null);
+      qrCorner.addEventListener("click", () => simDrawer.classList.toggle("open"));
+      closeSimBtn.addEventListener("click", () => simDrawer.classList.remove("open"));
+
+      function toggleQr(hide) {
+        qrHidden = typeof hide === "boolean" ? hide : !qrHidden;
+        qrCorner.classList.toggle("hidden", qrHidden);
+        restoreQrBtn.classList.toggle("show", qrHidden);
+      }
+      
+      restoreQrBtn.addEventListener("click", () => toggleQr(false));
+
+      // Clicking the lyric overlay also dismisses it gently
+      lyricOverlay.addEventListener("click", () => setRevealMode(false));
+
+      // Same-device BroadcastChannel listener
+      if (bc) {
+        bc.onmessage = (e) => handleCommand(e.data);
+      }
+
+      // Build QR Code pointing to ?mode=remote&room=ROOM
+      function initQR() {
+        const base = window.location.href.split("?")[0].split("#")[0];
+        const remoteUrl = `${base}?mode=remote&room=${encodeURIComponent(roomCode)}`;
+        if (typeof QRCode !== "undefined" && /^https?:\/\//i.test(base)) {
+          qrBox.innerHTML = "";
+          try {
+            new QRCode(qrBox, {
+              text: remoteUrl,
+              width: 112,
+              height: 112,
+              colorDark: "#0e2924",
+              colorLight: "#ffffff",
+              correctLevel: QRCode.CorrectLevel.M,
+            });
+            return;
+          } catch (_) {}
+        }
+        // Clean message when previewed locally without an HTTPS URL
+        qrFallback.textContent = "扫码";
+      }
+
+      // PeerJS listener for real phone connection when hosted online
+      function initPeerHost() {
+        if (typeof Peer === "undefined") return;
+        try {
+          const peer = new Peer(PEER_PREFIX + roomCode);
+          peer.on("connection", (conn) => {
+            peerConns.push(conn);
+            conn.on("open", () => {
+              phoneConnected = true;
+              broadcastState();
+            });
+            conn.on("data", handleCommand);
+            conn.on("close", () => {
+              phoneConnected = peerConns.some((c) => c.open);
+              broadcastState();
+            });
+          });
+        } catch (_) {}
+      }
+
+      // Physics & rendering
+      function stepPhysics() {
+        const dtScale = revealMode ? 0.32 : 1.0;
+        const padTop = 36;
+        const padBottom = 36;
+        const padSide = 36;
+        const centerX = W * 0.5;
+        const centerY = H * 0.5;
+
+        for (const b of bubbles) {
+          b.r += (b.targetR - b.r) * 0.08;
+          if (b.splitAnim > 0) b.splitAnim = Math.max(0, b.splitAnim - 0.035);
+          if (dragState && dragState.bubble === b) continue;
+
+          const pullX = (centerX - b.x) * 0.00055;
+          const pullY = (centerY - b.y) * 0.00075;
+          const bobX = Math.cos(time * 0.9 + b.phase) * 0.025;
+          const bobY = Math.sin(time * 1.15 + b.phase) * 0.038;
+
+          b.vx = (b.vx + (pullX + bobX) * dtScale) * (revealMode ? 0.94 : 0.955);
+          b.vy = (b.vy + (pullY + bobY) * dtScale) * (revealMode ? 0.94 : 0.955);
+          b.x += b.vx * dtScale;
+          b.y += b.vy * dtScale;
+        }
+
+        for (let iter = 0; iter < 3; iter++) {
+          for (let i = 0; i < bubbles.length; i++) {
+            const a = bubbles[i];
+            for (let j = i + 1; j < bubbles.length; j++) {
+              const b = bubbles[j];
+              let dx = b.x - a.x;
+              let dy = b.y - a.y;
+              let dist = Math.hypot(dx, dy);
+              const minDist = a.r + b.r + 10;
+              if (dist < minDist) {
+                if (dist < 0.001) {
+                  dx = Math.random() - 0.5;
+                  dy = Math.random() - 0.5;
+                  dist = Math.hypot(dx, dy) || 1;
+                }
+                const overlap = (minDist - dist) * 0.42;
+                const nx = dx / dist;
+                const ny = dy / dist;
+                if (!(dragState && dragState.bubble === a)) {
+                  a.x -= nx * overlap; a.y -= ny * overlap;
+                  a.vx -= nx * 0.05; a.vy -= ny * 0.05;
+                }
+                if (!(dragState && dragState.bubble === b)) {
+                  b.x += nx * overlap; b.y += ny * overlap;
+                  b.vx += nx * 0.05; b.vy += ny * 0.05;
+                }
+              }
+            }
+          }
+          for (const b of bubbles) {
+            const minX = padSide + b.r;
+            const maxX = W - padSide - b.r;
+            const minY = padTop + b.r;
+            const maxY = H - padBottom - b.r;
+            if (b.x < minX) { b.x = minX; b.vx = Math.abs(b.vx) * 0.35; }
+            if (b.x > maxX) { b.x = maxX; b.vx = -Math.abs(b.vx) * 0.35; }
+            if (b.y < minY) { b.y = minY; b.vy = Math.abs(b.vy) * 0.35; }
+            if (b.y > maxY) { b.y = maxY; b.vy = -Math.abs(b.vy) * 0.35; }
+          }
+        }
+
+        for (let i = ripples.length - 1; i >= 0; i--) {
+          const rp = ripples[i];
+          rp.r += (rp.maxR - rp.r) * 0.08 + 1.2;
+          rp.alpha -= 0.018;
+          if (rp.alpha <= 0) ripples.splice(i, 1);
+        }
+
+        for (let i = bursts.length - 1; i >= 0; i--) {
+          const p = bursts[i];
+          p.x += p.vx;
+          p.y += p.vy;
+          p.vx *= 0.96;
+          p.vy = p.vy * 0.96 + 0.14;
+          p.alpha -= p.decay;
+          if (p.alpha <= 0) bursts.splice(i, 1);
+        }
+
+        if (screenShake > 0.1) screenShake *= 0.84;
+        else screenShake = 0;
+
+        for (const m of motes) {
+          m.y += m.vy * dtScale;
+          m.x += Math.sin(time * 0.6 + m.drift) * 0.16 * dtScale;
+          if (m.y < -10) { m.y = H + 10; m.x = Math.random() * W; }
+        }
+      }
+
+      function drawBackground() {
+        const grad = ctx.createLinearGradient(0, 0, 0, H);
+        grad.addColorStop(0, revealMode ? "#17463e" : "#1d5f55");
+        grad.addColorStop(0.45, "#113832");
+        grad.addColorStop(1, "#081c19");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.save();
+        for (let i = 0; i < 6; i++) {
+          const sway = Math.sin(time * 0.32 + i * 1.35) * 70;
+          const xTop = W * (0.1 + i * 0.16) + sway;
+          const widthTop = 65 + (i % 3) * 38;
+          const rayGrad = ctx.createLinearGradient(xTop, 0, xTop + 120, H * 0.85);
+          const alpha = revealMode ? 0.045 : 0.065;
+          rayGrad.addColorStop(0, `rgba(243, 226, 179, ${alpha * 1.4})`);
+          rayGrad.addColorStop(0.55, `rgba(94, 234, 212, ${alpha * 0.55})`);
+          rayGrad.addColorStop(1, "rgba(94, 234, 212, 0)");
+          ctx.fillStyle = rayGrad;
+          ctx.beginPath();
+          ctx.moveTo(xTop - widthTop * 0.5, 0);
+          ctx.lineTo(xTop + widthTop * 0.5, 0);
+          ctx.lineTo(xTop + widthTop * 1.55 + sway * 0.4, H * 0.92);
+          ctx.lineTo(xTop - widthTop * 0.85 + sway * 0.4, H * 0.92);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+
+        for (const m of motes) {
+          ctx.beginPath();
+          ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(235, 252, 246, ${m.alpha})`;
+          ctx.fill();
+        }
+      }
+
+      function drawBubbleText(text, x, y, r) {
+        ctx.save();
+        const maxWidth = r * 1.48;
+        let fontSize = Math.round(r * (text.length <= 2 ? 0.48 : text.length <= 4 ? 0.34 : text.length <= 7 ? 0.27 : 0.22));
+        fontSize = Math.max(13, Math.min(44, fontSize));
+        ctx.font = `600 ${fontSize}px "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const lines = [];
+        let current = "";
+        for (const ch of text) {
+          const test = current + ch;
+          if (ctx.measureText(test).width > maxWidth && current.length > 0) {
+            lines.push(current);
+            current = ch;
+          } else {
+            current = test;
+          }
+        }
+        if (current) lines.push(current);
+        if (lines.length >= 3) {
+          fontSize = Math.max(11, Math.round(fontSize * 0.8));
+          ctx.font = `600 ${fontSize}px "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif`;
+        }
+        const lineHeight = fontSize * 1.28;
+        const startY = y - ((lines.length - 1) * lineHeight) / 2;
+        ctx.shadowColor = "rgba(6, 20, 18, 0.55)";
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = "rgba(251, 249, 245, 0.96)";
+        lines.forEach((line, idx) => ctx.fillText(line, x, startY + idx * lineHeight));
+        ctx.restore();
+      }
+
+      function drawSplitBridges() {
+        for (const b of bubbles) {
+          if (b.splitAnim <= 0.12 || !b.splitParentId) continue;
+          const parent = bubbles.find((x) => x.id === b.splitParentId);
+          if (!parent) continue;
+          const dist = Math.hypot(b.x - parent.x, b.y - parent.y);
+          if (dist > (b.r + parent.r) * 1.65) continue;
+          ctx.save();
+          ctx.strokeStyle = b.palette.rim;
+          ctx.globalAlpha = b.splitAnim * 0.35;
+          ctx.lineWidth = Math.max(4, Math.min(b.r, parent.r) * 0.25 * b.splitAnim);
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(parent.x, parent.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      function drawBubble(b) {
+        const wobble = Math.sin(time * 2.2 + b.phase) * b.wobbleAmp;
+        const splitSquash = Math.sin(b.splitAnim * Math.PI * 2.5) * b.splitAnim * 0.14;
+        const sx = 1 + wobble + splitSquash;
+        const sy = 1 - wobble - splitSquash * 0.8;
+
+        ctx.save();
+        ctx.translate(b.x, b.y);
+        ctx.save();
+        ctx.scale(sx, sy);
+
+        const halo = ctx.createRadialGradient(0, 0, b.r * 0.65, 0, 0, b.r * 1.26);
+        halo.addColorStop(0, b.palette.glow);
+        halo.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(0, 0, b.r * 1.26, 0, Math.PI * 2);
+        ctx.fill();
+
+        const bodyGrad = ctx.createRadialGradient(-b.r * 0.3, -b.r * 0.32, b.r * 0.08, 0, 0, b.r);
+        bodyGrad.addColorStop(0, "rgba(255, 255, 255, 0.24)");
+        bodyGrad.addColorStop(0.55, b.palette.tint);
+        bodyGrad.addColorStop(0.88, b.palette.glow);
+        bodyGrad.addColorStop(1, b.palette.rim);
+        ctx.fillStyle = bodyGrad;
+        ctx.beginPath();
+        ctx.arc(0, 0, b.r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.lineWidth = Math.max(1.4, b.r * 0.025);
+        ctx.strokeStyle = revealMode ? "rgba(255, 230, 178, 0.72)" : b.palette.rim;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(-b.r * 0.05, -b.r * 0.05, b.r * 0.78, Math.PI * 1.12, Math.PI * 1.48);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.62)";
+        ctx.lineWidth = Math.max(2, b.r * 0.055);
+        ctx.lineCap = "round";
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(-b.r * 0.44, -b.r * 0.42, Math.max(2.5, b.r * 0.065), 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255, 255, 255, 0.68)";
+        ctx.fill();
+        ctx.restore();
+
+        drawBubbleText(b.text, 0, 0, b.r);
+        ctx.restore();
+      }
+
+      function render() {
+        time += 0.016;
+        stepPhysics();
+        ctx.save();
+        if (screenShake > 0.2) {
+          ctx.translate((Math.random() - 0.5) * screenShake * 1.4, (Math.random() - 0.5) * screenShake * 1.4);
+        }
+        drawBackground();
+        for (const rp of ripples) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
+          ctx.strokeStyle = rp.color;
+          ctx.globalAlpha = Math.max(0, rp.alpha);
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.restore();
+        }
+        drawSplitBridges();
+        for (const b of bubbles) drawBubble(b);
+        for (const p of bursts) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, p.alpha);
+          ctx.fillStyle = p.color;
+          ctx.shadowColor = p.color;
+          ctx.shadowBlur = 10;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.restore();
+        requestAnimationFrame(render);
+      }
+
+      // Interactive drag/poke on whiteboard or mouse
+      function getPointerPos(e) {
+        const rect = canvas.getBoundingClientRect();
+        return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      }
+
+      canvas.addEventListener("pointerdown", (e) => {
+        const pos = getPointerPos(e);
+        for (let i = bubbles.length - 1; i >= 0; i--) {
+          const b = bubbles[i];
+          if (Math.hypot(pos.x - b.x, pos.y - b.y) <= b.r) {
+            dragState = { bubble: b, ox: b.x - pos.x, oy: b.y - pos.y, lx: pos.x, ly: pos.y };
+            b.splitAnim = 0.45;
+            try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+            break;
+          }
+        }
+      });
+
+      canvas.addEventListener("pointermove", (e) => {
+        if (!dragState) return;
+        const pos = getPointerPos(e);
+        const b = dragState.bubble;
+        b.x = pos.x + dragState.ox; b.y = pos.y + dragState.oy;
+        b.vx = (pos.x - dragState.lx) * 0.45;
+        b.vy = (pos.y - dragState.ly) * 0.45;
+        dragState.lx = pos.x; dragState.ly = pos.y;
+      });
+      canvas.addEventListener("pointerup", () => { dragState = null; });
+      canvas.addEventListener("pointercancel", () => { dragState = null; });
+
+      // Silent keyboard shortcuts for presenter
+      window.addEventListener("keydown", (e) => {
+        const tag = (document.activeElement && document.activeElement.tagName) || "";
+        if (tag === "INPUT" || tag === "TEXTAREA") return;
+        if (e.code === "Space") { e.preventDefault(); setRevealMode(!revealMode); }
+        else if (e.key.toLowerCase() === "q" || e.key.toLowerCase() === "h") toggleQr();
+        else if (e.key.toLowerCase() === "f") {
+          if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+          else document.exitFullscreen?.().catch(() => {});
+        } else if (e.key === "Backspace" || e.key.toLowerCase() === "z") undoLast();
+      });
+
+      window.addEventListener("resize", () => { resize(); initMotes(); });
+
+      window.onload = function () {
+        resize();
+        initMotes();
+        initQR();
+        initPeerHost();
+        broadcastState();
+        render();
+      };
+    })();
+  </script>
+</body>
+</html>
